@@ -342,12 +342,13 @@ let phoneNumber = "";
       }
 
       const sock = makeWASocket({
-        // 📌 Versión de WA Web FIJA (la de tu amigo, que sí deja vincular).
-        // syncWaWebVersion en false = manda esta y NADA más; no se consulta la
-        // que WhatsApp sirva en vivo. Cuando WhatsApp vuelva a moverse y falle
-        // la vinculación, cambia el número de abajo (o pon true para que la
-        // busque sola otra vez).
-        version: [2, 3000, 1044006379],
+        // 📌 Versión de WA Web FIJA. syncWaWebVersion en false = manda esta y
+        // NADA más; no se consulta la que WhatsApp sirva en vivo.
+        // 1044006379 quedó vieja (WhatsApp dejó de aceptarla: desconexiones y
+        // el código de 8 dígitos no vinculaba). Cuando WhatsApp vuelva a
+        // moverse y falle la vinculación, cambia el número de abajo (o pon
+        // true para que la busque sola otra vez).
+        version: [2, 3000, 1056409569],
         syncWaWebVersion: false,
         logger: pino({ level: "silent" }),
         auth: {
