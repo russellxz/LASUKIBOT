@@ -61,7 +61,7 @@ const handler = async (msg, { conn, args }) => {
     return `${z.pais} : ${to12Hour(newH, base.m)}`;
   }).join("\n");
 
-  const participantes = meta.participants.filter(p => p.id !== conn.user.id);
+  const participantes = meta.participants.filter(p => String(p.id).split("@")[0].split(":")[0] !== String(conn.user.id).split("@")[0].split(":")[0]); // sin el bot (su id lleva ":dispositivo")
   if (participantes.length < 36) {
     return conn.sendMessage(chatId, {
       text: "⚠️ Se necesitan al menos *36 usuarios* (24 titulares + 12 suplentes) para 6 escuadras."

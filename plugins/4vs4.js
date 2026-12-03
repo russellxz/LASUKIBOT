@@ -65,7 +65,7 @@ const handler = async (msg, { conn, args }) => {
 
   await conn.sendMessage(chatId, { react: { text: '🎮', key: msg.key } });
 
-  const participantes = meta.participants.filter(p => p.id !== conn.user.id);
+  const participantes = meta.participants.filter(p => String(p.id).split("@")[0].split(":")[0] !== String(conn.user.id).split("@")[0].split(":")[0]); // sin el bot (su id lleva ":dispositivo")
   if (participantes.length < 12) {
     return conn.sendMessage(chatId, {
       text: "⚠️ Se necesitan al menos *12 usuarios* para formar 2 escuadras y suplentes."

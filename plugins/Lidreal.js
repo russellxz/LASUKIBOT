@@ -1,3 +1,4 @@
+import { isLid, isPn, lidOfAsync, pnOfAsync } from '../libs/lid.js';
 const handler = async (msg, { conn }) => {
   const chatId = msg.key.remoteJid;
   const sender = msg.key.participant || msg.key.remoteJid;
@@ -11,26 +12,20 @@ const handler = async (msg, { conn }) => {
     }, { quoted: msg });
   }
 
-  const context = msg.message?.extendedTextMessage?.contextInfo;
-  const lid = context?.participant;
-
-  const target = lid || sender;
+  const context = msg.message?.extendedTextMessage?.contextInfo || {};
+  const target = context.participant || (Array.isArray(context.mentionedJid) && context.mentionedJid[0]) || sender;
 
   await conn.sendMessage(chatId, { react: { text: '🔍', key: msg.key } });
 
-  try {
-    const name = await conn.getName(target);
-    const idVisible = target.endsWith('@lid') ? 'Posiblemente oculto (@lid)' : 'Número visible';
-    const numero = target.replace(/[^0-9]/g, '');
+  // Número real y LID con la libreta del bot (libs/lid.js). Antes se usaba conn.getName,
+  // que Baileys no tiene: el comando siempre caía en el error.
+  const real = isPn(target) ? target : await pnOfAsync(conn, target);
+  const lid = isLid(target) ? target : await lidOfAsync(conn, target);
+  const numero = real ? real.split('@')[0] : null;
 
-    await conn.sendMessage(chatId, {
-      text: `🔎 *Resultado de análisis:*\n\n🆔 ID: ${target}\n👤 Nombre: ${name}\n📱 Número: +${numero}\n🔐 Estado: ${idVisible}`
-    }, { quoted: msg });
-  } catch (e) {
-    await conn.sendMessage(chatId, {
-      text: `❌ No se pudo obtener el número real. WhatsApp está ocultando el número con @lid y no hay permisos suficientes.`
-    }, { quoted: msg });
-  }
+  await conn.sendMessage(chatId, {
+    text: `🔎 *Resultado de análisis:*\n\n🆔 ID: ${target}\n📱 Número: ${numero ? '+' + numero : 'Oculto (usa nombre de usuario)'}\n🧬 LID: ${lid || 'No disponible'}\n🔐 Estado: ${numero ? 'Número visible' : 'Solo LID'}`
+  }, { quoted: msg });
 };
 
 handler.command = ['lidreal'];
