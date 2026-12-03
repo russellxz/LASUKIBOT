@@ -6,7 +6,8 @@ const handler = async (msg, { conn }) => {
   const chatId = msg.key.remoteJid;
   const sender = msg.key.participant || msg.key.remoteJid;
   const senderNum = sender.replace(/[^0-9]/g, "");
-  const isOwner = global.owner.some(([id]) => id === senderNum);
+  const isOwner = global.owner.some(([id]) => id === senderNum) ||
+    global.isOwner(msg.realJid || msg.key.participant || msg.key.remoteJid) || (!!msg.realLid && global.isOwner(msg.realLid));
 
   if (!isOwner) {
     await conn.sendMessage(chatId, {

@@ -1,5 +1,6 @@
 import fs from 'fs';
 import path from 'path';
+import { lidOfAsync, pnOfAsync } from '../../libs/lid.js';
 
 const handler = async (msg, { conn, args }) => {
   const chatId = msg.key.remoteJid;
@@ -22,10 +23,9 @@ const handler = async (msg, { conn, args }) => {
     return typeof j === "string" && j.endsWith("@lid");
   }
 
-  function addZero(n) {
-    var clean = onlyDigits(n);
-    if (!clean) return "";
-    return clean.endsWith("0") ? clean : clean + "0";
+  // Antes se guardaba también el número con un "0" de más (podía meter a otra persona).
+  function addZero() {
+    return "";
   }
 
   function getContextInfo() {
@@ -47,55 +47,22 @@ const handler = async (msg, { conn, args }) => {
   }
 
   async function resolveLidFromPn(pnJid) {
+    // libreta número ↔ LID (libs/lid.js), Baileys y la lista del grupo
+    var lid = await lidOfAsync(conn, pnJid);
+    if (lid) return lid;
     try {
-      if (conn.signalRepository && conn.signalRepository.lidMapping && conn.signalRepository.lidMapping.getLIDForPN) {
-        var lid = await conn.signalRepository.lidMapping.getLIDForPN(pnJid);
-        if (isLidJid(lid)) return lid;
-      }
-    } catch (e) {}
-
-    try {
-      if (global.lidMap instanceof Map && global.lidMap.has(pnJid)) {
-        var lid2 = global.lidMap.get(pnJid);
-        if (isLidJid(lid2)) return lid2;
-      }
-    } catch (e) {}
-
-    try {
-      if (chatId.endsWith("@g.us") && conn.groupMetadata) {
+      if (chatId.endsWith("@g.us")) {
         var meta = await conn.groupMetadata(chatId);
-        var participants = Array.isArray(meta && meta.participants) ? meta.participants : [];
-
-        for (var i = 0; i < participants.length; i++) {
-          var p = participants[i];
-          var pid = typeof p.id === "string" ? p.id : "";
-          var pjid = typeof p.jid === "string" ? p.jid : "";
-          var real = isUserJid(pid) ? pid : (isUserJid(pjid) ? pjid : null);
-          var lidc = isLidJid(pid) ? pid : (isLidJid(pjid) ? pjid : null);
-          if (real === pnJid && lidc) return lidc;
+        for (var p of (meta && meta.participants) || []) {
+          if (onlyDigits(String(p.id).split("@")[0]) === onlyDigits(pnJid.split("@")[0]) && isLidJid(p.lid)) return p.lid;
         }
       }
     } catch (e) {}
-
     return null;
   }
 
   async function resolvePnFromLid(lidJid) {
-    try {
-      if (conn.signalRepository && conn.signalRepository.lidMapping && conn.signalRepository.lidMapping.getPNForLID) {
-        var pn = await conn.signalRepository.lidMapping.getPNForLID(lidJid);
-        if (isUserJid(pn)) return pn;
-      }
-    } catch (e) {}
-
-    try {
-      if (global.resolveRealJidAsync) {
-        var pn2 = await global.resolveRealJidAsync(lidJid);
-        if (isUserJid(pn2)) return pn2;
-      }
-    } catch (e) {}
-
-    return null;
+    return await pnOfAsync(conn, lidJid);
   }
 
   if (!isBot && !isOwner) {
@@ -109,6 +76,11 @@ const handler = async (msg, { conn, args }) => {
   var lidNumber = "";
 
   var quotedParticipant = getQuotedParticipant();
+  // También mencionando: .addlista @persona
+  if (!quotedParticipant) {
+    var ctxM = getContextInfo();
+    if (ctxM && Array.isArray(ctxM.mentionedJid) && ctxM.mentionedJid[0]) quotedParticipant = ctxM.mentionedJid[0];
+  }
 
   if (!baseNumber && quotedParticipant) {
     if (isLidJid(quotedParticipant)) {

@@ -301,6 +301,12 @@ function patchProto(p) {
   const M = p?.Message;
   if (!M || M.__sukiAudioStickerPatched) return;
   if (!M.StickerMessage || !M.AudioMessage || !M.FutureProofMessage) return;
+  // ultra-baileys 7.0.1 ya trae los dos campos: parchear encima los escribiría dos veces
+  // y el sticker llegaría dañado. Solo se parchea una librería vieja.
+  if ("audioMessage" in M.StickerMessage.prototype && "audioStickerMessage" in M.prototype) {
+    M.__sukiAudioStickerPatched = true;
+    return;
+  }
 
   const prevStickerEncode = M.StickerMessage.encode;
   M.StickerMessage.encode = function (message, writer) {
