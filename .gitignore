@@ -15,3 +15,7 @@ addper3-historial.json
 facturacion.json
 ventas-creados.json
 activos.json
+
+# Libreta número ↔ LID que el bot va aprendiendo (libs/lid.js)
+lidmap.json
+lidmap.json.tmp

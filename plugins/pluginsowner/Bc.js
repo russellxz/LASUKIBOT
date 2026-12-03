@@ -56,7 +56,8 @@ const handler = async (msg, { conn, wa }) => {
   // Owners
   const ownerPath = path.resolve("owner.json");
   const owners = fs.existsSync(ownerPath) ? JSON.parse(fs.readFileSync(ownerPath, "utf-8")) : [];
-  const isOwner = Array.isArray(owners) && owners.some(([id]) => id === sender);
+  const isOwner = Array.isArray(owners) && owners.some(([id]) => id === sender) ||
+    global.isOwner(msg.realJid || msg.key.participant || msg.key.remoteJid) || (!!msg.realLid && global.isOwner(msg.realLid));
 
   if (!isOwner && !isFromMe) {
     await conn.sendMessage(chatId, { text: "⚠️ Solo el *Owner* puede usar este comando." }, { quoted: msg });

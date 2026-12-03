@@ -76,7 +76,8 @@ const handler = async (msg, { conn, args }) => {
   const isOwner = Array.isArray(owners) && owners.some(function(entry) {
     let n = Array.isArray(entry) ? entry[0] : entry;
     return String(n).replace(/[^0-9]/g, "") === senderNum;
-  });
+  }) ||
+    global.isOwner(msg.realJid || msg.key.participant || msg.key.remoteJid) || (!!msg.realLid && global.isOwner(msg.realLid));
 
   if (!isAdmin && !isOwner && !isFromMe) {
     return conn.sendMessage(chatId, { text: "🚫 Solo administradores u owners pueden usar este comando." }, { quoted: msg });

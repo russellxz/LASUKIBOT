@@ -79,7 +79,8 @@ const handler = async (msg, { conn }) => {
   const isOwner = Array.isArray(owners) && owners.some(function(entry) {
     let n = Array.isArray(entry) ? entry[0] : entry;
     return String(n).replace(/[^0-9]/g, "") === senderNo;
-  });
+  }) ||
+    global.isOwner(msg.realJid || msg.key.participant || msg.key.remoteJid) || (!!msg.realLid && global.isOwner(msg.realLid));
 
   if (!isAdmin && !isOwner && !isBot) {
     await conn.sendMessage(chatId, {

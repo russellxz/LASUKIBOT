@@ -15,14 +15,8 @@ import {
   getAllConfigs
 } from "./db.js";
 
-import {
-  listSubbots,
-  formatPlatform,
-  formatUptime,
-  getSubbotHosting,
-  setSubbotHosting,
-  requestSubbotPairingWeb
-} from "./subbots.js";
+// El sistema de subbots se quitó (2026-12-03): el panel ve 0 subbots y no se puede
+// vincular ninguno desde la web.
 
 /*
   webserver.js para La Suki Bot
@@ -1313,39 +1307,15 @@ function buildPanelKeyPayload() {
 }
 
 function buildSubbotInfo() {
+  // Sin sistema de subbots: solo se informa quién es el bot principal.
   try {
     const sock = getSock();
     const rawId = String(sock?.user?.id || sock?.user?.jid || "");
     const ownerNumber = rawId.split(":")[0].split("@")[0].replace(/[^0-9]/g, "");
     const ownerName = sock?.user?.name || sock?.user?.verifiedName || "La Suki Bot";
-
-    let subbots = [];
-    try {
-      subbots = (listSubbots() || [])
-        .filter(b => b.connected)
-        .map(b => ({
-          name: b.name || "Suki Subbot",
-          device: formatPlatform(b.platform),
-          uptime: b.connectedSince ? formatUptime(Date.now() - b.connectedSince) : "—",
-          connectedSince: b.connectedSince || null
-        }));
-    } catch {}
-
-    return {
-      subbotHosting: getSubbotHosting(),
-      ownerNumber,
-      ownerName,
-      subbotsCount: subbots.length,
-      subbots
-    };
+    return { subbotHosting: false, ownerNumber, ownerName, subbotsCount: 0, subbots: [] };
   } catch {
-    return {
-      subbotHosting: getSubbotHosting(),
-      ownerNumber: "",
-      ownerName: "La Suki Bot",
-      subbotsCount: 0,
-      subbots: []
-    };
+    return { subbotHosting: false, ownerNumber: "", ownerName: "La Suki Bot", subbotsCount: 0, subbots: [] };
   }
 }
 
@@ -1528,45 +1498,8 @@ async function executeTask(sock, task) {
     };
   }
 
-  if (type === "set_subbot_hosting") {
-    const enabled = normalizeConfigValue(firstValue(
-      payload.enabled,
-      payload.value,
-      payload.active,
-      payload.status,
-      payload.state,
-      payload.on
-    ));
-
-    setSubbotHosting(enabled);
-
-    return {
-      subbotHosting: enabled,
-      ...buildSubbotInfo()
-    };
-  }
-
-  // Vinculación de subbot desde la página web: genera el código de 8 dígitos
-  if (type === "subbot_pair") {
-    if (!getSubbotHosting()) {
-      throw new Error("Este bot no está aceptando nuevos subbots por ahora.");
-    }
-
-    const number = String(firstValue(
-      payload.number,
-      payload.phone,
-      payload.numero,
-      payload.tel
-    ) || "");
-
-    const pairing = await requestSubbotPairingWeb(number);
-
-    return {
-      number: pairing.number,
-      code: pairing.code,
-      codeFormatted: pairing.codeFormatted,
-      ...buildSubbotInfo()
-    };
+  if (type === "set_subbot_hosting" || type === "subbot_pair") {
+    throw new Error("Este bot ya no tiene sistema de subbots.");
   }
 
   if (type === "get_groups") {

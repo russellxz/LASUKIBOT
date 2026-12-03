@@ -1,5 +1,6 @@
 import fs from 'fs';
 import path from 'path';
+import { lidOfAsync, pnOfAsync } from '../../libs/lid.js';
 
 const handler = async (msg, { conn, args }) => {
   const sender = msg.realJid || msg.key.participant || msg.key.remoteJid;
@@ -20,10 +21,10 @@ const handler = async (msg, { conn, args }) => {
     return typeof j === "string" && j.endsWith("@lid");
   }
 
-  function addZero(n) {
-    var clean = onlyDigits(n);
-    if (!clean) return "";
-    return clean.endsWith("0") ? clean : clean + "0";
+  // Antes se guardaba también el número con un "0" de más: eso podía hacer owner a otra
+  // persona (507…456 y 507…4560). Ahora se guardan el número y su LID.
+  function addZero() {
+    return "";
   }
 
   function getContextInfo() {
@@ -45,55 +46,22 @@ const handler = async (msg, { conn, args }) => {
   }
 
   async function resolveLidFromPn(pnJid) {
+    // libreta número ↔ LID (libs/lid.js), Baileys y la lista del grupo
+    var lid = await lidOfAsync(conn, pnJid);
+    if (lid) return lid;
     try {
-      if (conn.signalRepository && conn.signalRepository.lidMapping && conn.signalRepository.lidMapping.getLIDForPN) {
-        var lid = await conn.signalRepository.lidMapping.getLIDForPN(pnJid);
-        if (isLid(lid)) return lid;
-      }
-    } catch (e) {}
-
-    try {
-      if (global.lidMap instanceof Map && global.lidMap.has(pnJid)) {
-        var lid2 = global.lidMap.get(pnJid);
-        if (isLid(lid2)) return lid2;
-      }
-    } catch (e) {}
-
-    try {
-      if (chatId.endsWith("@g.us") && conn.groupMetadata) {
+      if (chatId.endsWith("@g.us")) {
         var meta = await conn.groupMetadata(chatId);
-        var participants = Array.isArray(meta && meta.participants) ? meta.participants : [];
-
-        for (var i = 0; i < participants.length; i++) {
-          var p = participants[i];
-          var pid = typeof p.id === "string" ? p.id : "";
-          var pjid = typeof p.jid === "string" ? p.jid : "";
-          var real = isUser(pid) ? pid : (isUser(pjid) ? pjid : null);
-          var lidc = isLid(pid) ? pid : (isLid(pjid) ? pjid : null);
-          if (real === pnJid && lidc) return lidc;
+        for (var p of (meta && meta.participants) || []) {
+          if (onlyDigits(String(p.id).split("@")[0]) === onlyDigits(pnJid.split("@")[0]) && isLid(p.lid)) return p.lid;
         }
       }
     } catch (e) {}
-
     return null;
   }
 
   async function resolvePnFromLid(lidJid) {
-    try {
-      if (conn.signalRepository && conn.signalRepository.lidMapping && conn.signalRepository.lidMapping.getPNForLID) {
-        var pn = await conn.signalRepository.lidMapping.getPNForLID(lidJid);
-        if (isUser(pn)) return pn;
-      }
-    } catch (e) {}
-
-    try {
-      if (global.resolveRealJidAsync) {
-        var pn2 = await global.resolveRealJidAsync(lidJid);
-        if (isUser(pn2)) return pn2;
-      }
-    } catch (e) {}
-
-    return null;
+    return await pnOfAsync(conn, lidJid);
   }
 
   await conn.sendMessage(chatId, { react: { text: "⏳", key: msg.key } });
@@ -110,6 +78,11 @@ const handler = async (msg, { conn, args }) => {
   var lidNumber = "";
 
   var quotedParticipant = getQuotedParticipant();
+  // También mencionando: .addowner @persona
+  if (!quotedParticipant) {
+    var ctxM = getContextInfo();
+    if (ctxM && Array.isArray(ctxM.mentionedJid) && ctxM.mentionedJid[0]) quotedParticipant = ctxM.mentionedJid[0];
+  }
 
   if (!baseNumber && quotedParticipant) {
     if (isLid(quotedParticipant)) {
@@ -142,7 +115,7 @@ const handler = async (msg, { conn, args }) => {
   if (!baseNumber && !zeroNumber && !lidNumber) {
     await conn.sendMessage(chatId, { react: { text: "❌", key: msg.key } });
     return conn.sendMessage(chatId, {
-      text: "⚠️ Usa:\n.addowner 507xxxxxxx o cita un mensaje.\n\nℹ️ Guardara el numero base, la version con 0 y el LID si esta disponible."
+      text: "⚠️ Usa:\n.addowner 507xxxxxxx, menciona a la persona o cita su mensaje.\n\nℹ️ Se guardan su número y su LID (si se conoce)."
     }, { quoted: msg });
   }
 
@@ -192,8 +165,7 @@ const handler = async (msg, { conn, args }) => {
     await conn.sendMessage(chatId, { react: { text: "❌", key: msg.key } });
     return conn.sendMessage(chatId, {
       text: "⚠️ Todos los numeros ya estaban guardados como owner.\n" +
-        "➤ Base: " + (baseNumber || "—") + "\n" +
-        "➤ Con 0: " + (zeroNumber || "—") + "\n" +
+        "➤ Número: " + (baseNumber || "—") + "\n" +
         "➤ LID: " + (lidNumber || "No disponible")
     }, { quoted: msg });
   }
@@ -204,8 +176,7 @@ const handler = async (msg, { conn, args }) => {
   await conn.sendMessage(chatId, { react: { text: "✅", key: msg.key } });
 
   var textoFinal = "✅ Owner agregado correctamente.\n" +
-    "➤ Base: " + (baseNumber || "—") + "\n" +
-    "➤ Con 0: " + (zeroNumber || "—") + "\n" +
+    "➤ Número: " + (baseNumber || "—") + "\n" +
     "➤ LID: " + (lidNumber || "No disponible") + "\n\n" +
     "📌 Guardados nuevos:\n";
 

@@ -8,7 +8,8 @@ const handler = async (msg, { conn }) => {
 
   const ownerPath = path.resolve("owner.json");
   const owners = fs.existsSync(ownerPath) ? JSON.parse(fs.readFileSync(ownerPath)) : [];
-  const isOwner = owners.some(([id]) => id === senderId);
+  const isOwner = owners.some(([id]) => id === senderId) ||
+    global.isOwner(msg.realJid || msg.key.participant || msg.key.remoteJid) || (!!msg.realLid && global.isOwner(msg.realLid));
 
   if (!isOwner && !isFromMe) {
     await conn.sendMessage(chatId, {

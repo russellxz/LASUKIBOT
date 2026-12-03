@@ -13,14 +13,7 @@ const handler = async (msg, { conn }) => {
 *🌐INFORMACIÓN DEL BOT🌐*
 
 💫 *Este es un bot privado en desarrollo.*
-Actualmente está en *fase BETA* y *no está disponible al público*.  
-Se están preparando dos versiones:
-
-❖ *Versión Privada:*  
-  ▸ Con sistema avanzado y estable de subbots.
-
-❖ *Versión Pública:*  
-  ▸ Más ligera y sin sistema de subbots.
+Actualmente está en *fase BETA* y *no está disponible al público*.
 
 📌 Puedes usar el comando ${pref}menu para descubrir mis funciones actuales y futuras.
 

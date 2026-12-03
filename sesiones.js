@@ -58,10 +58,16 @@ export function identidades(conn, msg) {
   // LIDs lo tenga cacheado.
   add(msg?.realLid);
   add(msg?.key?.participant);
-  if (!String(msg?.key?.remoteJid || "").endsWith("@g.us")) add(msg?.key?.remoteJid);
+  // Baileys 7: la otra forma del remitente viene en el mensaje mismo (número o LID),
+  // también cuando este listener corre antes de que el index.js resuelva el LID.
+  add(msg?.key?.participantAlt);
+  if (!String(msg?.key?.remoteJid || "").endsWith("@g.us")) {
+    add(msg?.key?.remoteJid);
+    add(msg?.key?.remoteJidAlt);
+  }
 
   // Un @lid resuelto con el mapa que el bot va llenando
-  for (const j of [msg?.realJid, msg?.key?.participant, msg?.key?.remoteJid]) {
+  for (const j of [msg?.realJid, msg?.key?.participant, msg?.key?.remoteJid, msg?.key?.participantAlt, msg?.key?.remoteJidAlt]) {
     if (typeof j === "string" && j.endsWith("@lid") && global.lidMap instanceof Map) {
       add(global.lidMap.get(j));
     }

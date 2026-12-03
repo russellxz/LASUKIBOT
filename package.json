@@ -8,13 +8,14 @@
     "start": "node index.js",
     "qr": "node index.js qr",
     "code": "node index.js code",
-    "dev": "nodemon index.js"
+    "dev": "nodemon index.js",
+    "test": "node tests/lid.test.mjs"
   },
   "author": "Russell",
   "license": "ISC",
   "engines": { "node": ">=20.0.0" },
   "dependencies": {
-    "@whiskeysockets/baileys": "github:russellxz/ultra-baileys",
+    "@whiskeysockets/baileys": "github:russellxz/ultra-baileys#actualizar-7.0.1",
     "@hapi/boom": "^10.0.1",
     "@hiudyy/ytdl": "^0.2.3",
     "acrcloud": "^1.4.0",

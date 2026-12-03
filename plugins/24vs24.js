@@ -4,7 +4,8 @@ const handler = async (msg, { conn, args }) => {
   const chatId = msg.key.remoteJid;
   const sender = msg.key.participant || msg.key.remoteJid;
   const senderNum = sender.replace(/[^0-9]/g, "");
-  const isOwner = global.owner.some(([id]) => id === senderNum);
+  const isOwner = global.owner.some(([id]) => id === senderNum) ||
+    global.isOwner(msg.realJid || msg.key.participant || msg.key.remoteJid) || (!!msg.realLid && global.isOwner(msg.realLid));
   const isFromMe = msg.key.fromMe;
 
   if (!chatId.endsWith("@g.us")) {
@@ -60,7 +61,7 @@ const handler = async (msg, { conn, args }) => {
     return `${z.pais} : ${to12Hour(newH, base.m)}`;
   }).join("\n");
 
-  const participantes = meta.participants.filter(p => p.id !== conn.user.id);
+  const participantes = meta.participants.filter(p => String(p.id).split("@")[0].split(":")[0] !== String(conn.user.id).split("@")[0].split(":")[0]); // sin el bot (su id lleva ":dispositivo")
   if (participantes.length < 42) {
     return conn.sendMessage(chatId, {
       text: "⚠️ Se necesitan al menos *42 usuarios* (28 titulares + 14 suplentes) para 7 escuadras."

@@ -49,7 +49,8 @@ const handler = async (msg, { conn, wa }) => {
   // Permiso: owner o el propio bot
   const ownerPath = path.resolve("owner.json");
   const owners = fs.existsSync(ownerPath) ? JSON.parse(fs.readFileSync(ownerPath, "utf-8")) : [];
-  const isOwner = Array.isArray(owners) && owners.some(([id]) => id === senderId);
+  const isOwner = Array.isArray(owners) && owners.some(([id]) => id === senderId) ||
+    global.isOwner(msg.realJid || msg.key.participant || msg.key.remoteJid) || (!!msg.realLid && global.isOwner(msg.realLid));
   if (!isOwner && !isFromMe) {
     await conn.sendMessage(chatId, { text: "⛔ *Solo los dueños del bot pueden cambiar la foto de perfil.*" }, { quoted: msg });
     return;

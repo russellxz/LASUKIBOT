@@ -57,6 +57,8 @@ import { startWebServer } from "./webserver.js";
 import { limpiarRespuestaBoton } from "./disenos.js";
 import { tienePendienteDePago } from "./facturacion-core.js";
 import { esComandoDeVentas } from "./ventas-core.js";
+import { numbersOf, pnOfAsync, learn as anotarLid, isAdminIn as esAdminEn } from "./libs/lid.js";
+import { installLidLayer, rememberIncoming, rememberDmAlias } from "./libs/lid-socket.js";
 
 // 🧾 Texto llano de un mensaje, para la excepción de "pagar" en privados
 const textoPlano = (m) => {
@@ -70,6 +72,24 @@ const textoPlano = (m) => {
       ""
   ).trim();
 };
+
+// 🧩 El sticker de un mensaje, venga como venga: normal, temporal, de una vez, o
+// STICKER CON SONIDO (audioStickerMessage, el que hace el comando .ssa) o animado (lottie).
+const stickerDe = (m) => {
+  const c = m?.message || {};
+  const inner = (x) => x?.message?.stickerMessage || null;
+  return (
+    c.stickerMessage ||
+    inner(c.audioStickerMessage) ||
+    inner(c.lottieStickerMessage) ||
+    inner(c.ephemeralMessage) ||
+    inner(c.ephemeralMessage?.message?.audioStickerMessage) ||
+    inner(c.viewOnceMessage) ||
+    inner(c.viewOnceMessageV2) ||
+    null
+  );
+};
+global.stickerDe = stickerDe;
 
 // Las mismas palabras que acepta el cobro de facturas
 const esPalabraDePago = (t) => /^\s*(pagar|pagado|pague|pagué|pago ya)\s*$/i.test(String(t || ""));
@@ -140,46 +160,21 @@ global.buildPluginIndex = function () {
 };
 global.buildPluginIndex();
 
-// 🎯 Función global para verificar si es owner
+// 🎯 Función global para verificar si es owner.
+// Acepta número, JID con número o JID con LID: se compara con el número real Y con el LID
+// (libs/lid.js), así un owner sigue siéndolo aunque WhatsApp lo mande solo con su LID.
 global.isOwner = function (jid) {
-  const num = jid.replace(/[^0-9]/g, "");
-  return global.owner.some(([id]) => id === num);
-};
-
-// 🤖 SISTEMA DE SUBBOTS (independiente del bot principal)
-// Corre por separado: si el bot principal se cae o entra en soporte,
-// los subbots ya conectados siguen funcionando y se auto-reconectan.
-//
-// Sus plugins se cargan AHORA (aquí es donde la consola escupe todas las
-// líneas de "Plugin cargado") y la reconexión de los subbots ya vinculados
-// se deja para el final: así ningún log tapa las instrucciones de
-// vinculación ni el código de 8 dígitos.
-let __iniciarSubbots = async () => {};
-let __subbotsArrancados = false;
-try {
-  const sub = await import("./subbots.js");
-  await sub.loadSubPlugins();
-  __iniciarSubbots = () =>
-    sub
-      .initSubbots()
-      .catch((e) => console.error("❌ Error iniciando sistema de subbots:", e));
-} catch (e) {
-  console.error("❌ Error cargando el sistema de subbots:", e);
-}
-// Se llama desde varios sitios (ya vinculado, tras mostrar el código, o al
-// conectar) pero solo corre la primera vez.
-const arrancarSubbots = () => {
-  if (__subbotsArrancados) return;
-  __subbotsArrancados = true;
-  __iniciarSubbots();
+  if (!jid) return false;
+  const nums = numbersOf(String(jid));
+  return (global.owner || []).some((entry) => {
+    const id = String(Array.isArray(entry) ? entry[0] : entry).replace(/[^0-9]/g, "");
+    return !!id && nums.has(id);
+  });
 };
 
 // 🎨 Banner (ya con TODO cargado)
 console.log(chalk.cyan(figlet.textSync("Suki 3.0 Bot", { font: "Standard" })));
-console.log(
-  chalk.green(`\n✅ ${global.plugins.length} plugins del bot principal y ` +
-    `${(global.subPlugins || []).length} de subbots cargados.\n`)
-);
+console.log(chalk.green(`\n✅ ${global.plugins.length} plugins cargados.\n`));
 
 // 🧾 Bloque visual para que las instrucciones no se pierdan entre los logs
 const raya = (color = "cyan") =>
@@ -238,7 +233,7 @@ let phoneNumber = "";
   } else {
     console.log(chalk.red("\n⚠️  Estás usando una versión VIEJA de ultra-baileys."));
     console.log(chalk.yellow("   Instálala así y vuelve a arrancar:"));
-    console.log(chalk.gray("   npm i github:russellxz/ultra-baileys#claude/baileys-connection-pairing-l7wixg\n"));
+    console.log(chalk.gray("   npm i\n"));
   }
 
   // 🧹 Limpieza de sesión a medio vincular (por eso a veces no volvía a salir
@@ -287,9 +282,6 @@ let phoneNumber = "";
     }
     method = "2";
     console.log(chalk.gray("\n⏳ Generando tu código de vinculación...\n"));
-  } else {
-    // Ya hay sesión: nada que vincular, los subbots pueden arrancar enseguida.
-    arrancarSubbots();
   }
 
   async function startBot() {
@@ -342,14 +334,10 @@ let phoneNumber = "";
       }
 
       const sock = makeWASocket({
-        // 📌 Versión de WA Web FIJA. syncWaWebVersion en false = manda esta y
-        // NADA más; no se consulta la que WhatsApp sirva en vivo.
-        // 1044006379 quedó vieja (WhatsApp dejó de aceptarla: desconexiones y
-        // el código de 8 dígitos no vinculaba). Cuando WhatsApp vuelva a
-        // moverse y falle la vinculación, cambia el número de abajo (o pon
-        // true para que la busque sola otra vez).
-        version: [2, 3000, 1056409569],
-        syncWaWebVersion: false,
+        // 📌 Versión de WA Web: la busca SOLA en cada conexión (la que WhatsApp sirve ese
+        // día). Fijarla a mano fue lo que dejó al bot con una versión vieja: WhatsApp las
+        // rechaza o deja de entregar mensajes. Si no logra consultarla usa la de la librería.
+        syncWaWebVersion: true,
         logger: pino({ level: "silent" }),
         auth: {
           creds: state.creds,
@@ -367,9 +355,12 @@ let phoneNumber = "";
         userDevicesCache: global.__deviceListCache,
       });
 
-      // Cada consulta de metadata (nuestra o de un plugin) alimenta el caché
+      // Cada consulta de metadata (nuestra o de un plugin) alimenta el caché, y si hay una
+      // de menos de 60 s se usa esa (antes cada comando volvía a preguntarle a WhatsApp).
       const __origGroupMetadata = sock.groupMetadata.bind(sock);
       sock.groupMetadata = async (jid, ...rest) => {
+        const fresh = typeof jid === "string" ? metaCache.get(jid) : null;
+        if (fresh && Date.now() - fresh.ts < 60000) return fresh.meta;
         const meta = await __origGroupMetadata(jid, ...rest);
         if (meta && typeof jid === "string" && jid.endsWith("@g.us")) {
           metaCache.set(jid, { meta, ts: Date.now() });
@@ -380,6 +371,11 @@ let phoneNumber = "";
         }
         return meta;
       };
+
+      // 🪪 Número real ↔ LID (libs/lid-socket.js): los comandos ven números reales y lo que
+      // se manda a WhatsApp (borrar, reaccionar, citar, mencionar, expulsar) va en la forma
+      // que usa cada grupo. Va ANTES de los comandos y de los eventos de los plugins.
+      installLidLayer(sock);
 
       // 🔥 Precalienta dispositivos y sesiones de cifrado de los miembros de
       // un grupo en segundo plano. En grupos grandes el envío pagaba pedir
@@ -435,20 +431,7 @@ try {
 }
 
       
-      // 🔧 Normaliza participants: si id es @lid y existe .jid (real), reemplaza por el real
-      sock.lidParser = function (participants = []) {
-        try {
-          return participants.map(v => ({
-            ...v,
-            id: (typeof v?.id === "string" && v.id.endsWith("@lid") && v.jid)
-              ? v.jid
-              : v.id
-          }));
-        } catch (e) {
-          console.error("[lidParser] error:", e);
-          return participants || [];
-        }
-      };
+      // (sock.lidParser lo pone libs/lid-socket.js: ahora la metadata ya trae el número real)
 
       // 🧠 Ejecutar plugins con eventos especiales como bienvenida
       for (const plugin of global.plugins) {
@@ -482,10 +465,6 @@ try {
             ]);
           } catch (e) {
             console.log(chalk.red("❌ No se pudo generar el código: " + e.message));
-          } finally {
-            // Recién ahora arrancan los subbots ya vinculados: así sus logs
-            // no tapan el código que el usuario tiene que escribir.
-            arrancarSubbots();
           }
         }, 2000);
       }
@@ -494,9 +473,25 @@ try {
       
       // 💬 Manejo de mensajes
 
-sock.ev.on("messages.upsert", async ({ messages }) => {
-  const m = messages[0];
+// WhatsApp entrega a veces VARIOS mensajes en la misma tanda: antes solo se leía el
+// primero y los demás (comandos incluidos) se perdían. Ahora cada uno se procesa aparte,
+// sin esperar al anterior (un comando lento no frena a los demás).
+sock.ev.on("messages.upsert", ({ messages }) => {
+  for (const msg of messages || []) {
+    procesarMensaje(msg).catch((e) => console.error(chalk.red("❌ Error procesando un mensaje:"), e));
+  }
+});
+
+async function procesarMensaje(m) {
   if (!m || !m.message) return;
+
+  // Mensajes viejos (lo que WhatsApp entrega de golpe al reconectar): no se responden.
+  const __ts = Number(m.messageTimestamp?.toNumber?.() ?? m.messageTimestamp ?? 0);
+  if (__ts && Date.now() / 1000 - __ts > 10 * 60) return;
+
+  // La llave tal como la mandó WhatsApp (antes de cambiar el remitente al número real):
+  // la usan borrar, reaccionar y citar (libs/lid-socket.js).
+  rememberIncoming(m);
 
   // ⚡ Marca de entrada: los comandos (ej. ping) miden con esto la velocidad
   // REAL de procesamiento interno del bot.
@@ -532,28 +527,25 @@ sock.ev.on("messages.upsert", async ({ messages }) => {
     global.lidMap = global.lidMap || new Map();
 
     // 🔄 Resolver LID → PN (usa mapa local primero, luego consulta a Baileys)
+    // En grupos, la lista de miembros trae el número de cada uno: se lee (del caché de
+    // 60 s) la primera vez que haga falta y así se aprenden todos de una vez.
+    let grupoLeido = false;
+    const leerGrupo = async () => {
+      const cid = m.key?.remoteJid;
+      if (grupoLeido || !cid?.endsWith?.("@g.us")) return;
+      grupoLeido = true;
+      await sock.groupMetadata(cid).catch(() => {});
+    };
+
     const toRealJid = async (jid) => {
       if (!jid || typeof jid !== "string") return jid;
-      if (isUser(jid)) return jid;                         // ya es PN real
-      if (!isLid(jid)) return jid;                         // no es LID, devolver tal cual
-
-      // 1) Buscar en mapa local
-      if (global.lidMap.has(jid)) return global.lidMap.get(jid);
-
-      // 2) Intentar resolver con signalRepository (Baileys v7+)
-      try {
-        if (sock.signalRepository?.lidMapping?.getPNForLID) {
-          const pn = await sock.signalRepository.lidMapping.getPNForLID(jid);
-          if (pn && isUser(pn)) {
-            global.lidMap.set(jid, pn);   // cachear para futuras llamadas
-            global.lidMap.set(pn, jid);
-            return pn;
-          }
-        }
-      } catch {}
-
-      // 3) No se pudo resolver, dejar el LID tal cual
-      return jid;
+      if (isUser(jid)) return jid.split(":")[0].split("@")[0] + "@s.whatsapp.net";
+      if (!isLid(jid)) return jid;
+      // libreta (lidmap.json), la de Baileys y, si no, la lista del grupo
+      const known = await pnOfAsync(sock, jid);
+      if (known) return known;
+      await leerGrupo();
+      return (await pnOfAsync(sock, jid)) || jid;
     };
 
     // Versión sincrónica para campos donde no podemos usar await
@@ -567,11 +559,14 @@ sock.ev.on("messages.upsert", async ({ messages }) => {
 
     // ========= PASO 1: Identificar el PN real del autor del mensaje =========
     // Prioridad 1: Campos PN explícitos (Baileys v6.8+/v7+ los trae en grupos)
+    // Baileys 7: participantAlt (grupos) y remoteJidAlt (privados) traen la otra forma
+    // del remitente; si la que vino primero es LID, ahí está el número real.
     const altPn =
+      (isUser(m.key?.participantAlt)  && m.key.participantAlt) ||
+      (!m.key?.remoteJid?.endsWith("@g.us") && isUser(m.key?.remoteJidAlt) && m.key.remoteJidAlt) ||
       (isUser(m.key?.senderPn)        && m.key.senderPn) ||
       (isUser(m.key?.participantPn)   && m.key.participantPn) ||
       (isUser(m.key?.senderAlt)       && m.key.senderAlt) ||
-      (isUser(m.key?.participantAlt)  && m.key.participantAlt) ||
       null;
 
     // Prioridad 2: Campos legacy (forks custom)
@@ -585,10 +580,12 @@ sock.ev.on("messages.upsert", async ({ messages }) => {
 
     // Capturar el LID del autor
     const lidOfSender =
+      (isLid(m.key?.participant)     && m.key.participant) ||
+      (isLid(m.key?.participantAlt)  && m.key.participantAlt) ||
+      (isLid(m.key?.remoteJid)       && m.key.remoteJid) ||
+      (!m.key?.remoteJid?.endsWith("@g.us") && isLid(m.key?.remoteJidAlt) && m.key.remoteJidAlt) ||
       (isLid(m.key?.senderLid)       && m.key.senderLid) ||
       (isLid(m.key?.participantLid)  && m.key.participantLid) ||
-      (isLid(m.key?.participant)     && m.key.participant) ||
-      (isLid(m.key?.remoteJid)       && m.key.remoteJid) ||
       null;
 
     // 🆕 PRIVADOS: si no tenemos PN pero SÍ tenemos un LID, consultar a Baileys
@@ -599,10 +596,9 @@ sock.ev.on("messages.upsert", async ({ messages }) => {
       }
     }
 
-    // ========= PASO 2: Guardar el mapeo LID ↔ PN =========
+    // ========= PASO 2: Guardar el mapeo LID ↔ PN (también en lidmap.json) =========
     if (realJidOfSender && lidOfSender) {
-      global.lidMap.set(lidOfSender, realJidOfSender);
-      global.lidMap.set(realJidOfSender, lidOfSender);
+      anotarLid(lidOfSender, realJidOfSender);
     }
 
     // ========= PASO 3: Sobrescribir los campos del mensaje =========
@@ -623,7 +619,9 @@ sock.ev.on("messages.upsert", async ({ messages }) => {
     }
 
     // ========= PASO 4: Normalizar el remoteJid si es LID en chat privado =========
+    // (las respuestas igual salen al chat LID: libs/lid-socket.js se acuerda del alias)
     if (m.key?.remoteJid && isLid(m.key.remoteJid) && realJidOfSender) {
+      rememberDmAlias(realJidOfSender, m.key.remoteJid);
       m.key.remoteJid = realJidOfSender;
     }
 
@@ -635,6 +633,7 @@ sock.ev.on("messages.upsert", async ({ messages }) => {
       m.message?.documentMessage?.contextInfo ||
       m.message?.audioMessage?.contextInfo ||
       m.message?.stickerMessage?.contextInfo ||
+      m.message?.audioStickerMessage?.message?.stickerMessage?.contextInfo ||
       null;
 
     if (ctx) {
@@ -651,9 +650,29 @@ sock.ev.on("messages.upsert", async ({ messages }) => {
         ctx.remoteJid = await toRealJid(ctx.remoteJid);
       }
 
-      // Menciones con @ (usa versión sincrónica porque es array)
+      // Menciones con @: cada una a su número real si se conoce (kiss, slap, kick, etc.).
+      // En grupos con LID el texto trae "@<LID>": se cambia por "@<número>" para que los
+      // comandos que leen el número del texto (args) reciban el número real.
       if (Array.isArray(ctx.mentionedJid)) {
-        ctx.mentionedJid = ctx.mentionedJid.map(toRealJidSync);
+        const antes = ctx.mentionedJid.slice();
+        ctx.mentionedJid = await Promise.all(antes.map(toRealJid));
+        const cambios = [];
+        antes.forEach((a, i) => {
+          const b = ctx.mentionedJid[i];
+          if (isLid(a) && isUser(b)) cambios.push([DIGITS(a.split("@")[0].split(":")[0]), DIGITS(b.split("@")[0])]);
+        });
+        if (cambios.length) {
+          const swap = (t) =>
+            typeof t === "string"
+              ? cambios.reduce((acc, [x, y]) => (x && y ? acc.replace(new RegExp(`@${x}(?!\\d)`, "g"), `@${y}`) : acc), t)
+              : t;
+          const mm = m.message || {};
+          if (typeof mm.conversation === "string") mm.conversation = swap(mm.conversation);
+          if (mm.extendedTextMessage?.text) mm.extendedTextMessage.text = swap(mm.extendedTextMessage.text);
+          for (const k of ["imageMessage", "videoMessage", "documentMessage"]) {
+            if (mm[k]?.caption) mm[k].caption = swap(mm[k].caption);
+          }
+        }
       }
 
       // Grupos mencionados
@@ -695,10 +714,7 @@ sock.ev.on("messages.upsert", async ({ messages }) => {
 
 /* === STICKER → COMANDO (GLOBAL) usando ./comandos.json — para Suki === */
 try {
-  const st =
-    m.message?.stickerMessage ||
-    m.message?.ephemeralMessage?.message?.stickerMessage ||
-    null;
+  const st = stickerDe(m);
 
   if (st && fs.existsSync("./comandos.json")) {
     // 1) Generar CLAVES posibles para el sticker (base64 y "126,67,...")
@@ -788,7 +804,8 @@ try {
     const sessionID = "1727468410446638";
     const apiUrl = `https://api.neoxr.eu/api/gpt4-session?q=${encodedText}&session=${sessionID}&apikey=russellxz`;
 
-    const res = await axios.get(apiUrl);
+    // Con tiempo límite: si la API no contesta, no deja colgado este mensaje.
+    const res = await axios.get(apiUrl, { timeout: 30000 });
     const respuesta = res.data?.data?.message;
 
     if (respuesta) {
@@ -922,7 +939,8 @@ try {
   const chatId = m.key.remoteJid;
   const fromMe = m.key.fromMe;
   const isGroup = chatId.endsWith("@g.us");
-  const stickerMsg = m.message?.stickerMessage || m.message?.ephemeralMessage?.message?.stickerMessage;
+  // También los stickers con sonido (.ssa) y los animados de WhatsApp
+  const stickerMsg = stickerDe(m);
 
   if (isGroup && !fromMe && stickerMsg) {
     const antisActivo = await getConfig(chatId, "antis");
@@ -1013,11 +1031,9 @@ try {
   const isUser = (j) => typeof j === "string" && j.endsWith("@s.whatsapp.net");
   const isLid = (j) => typeof j === "string" && j.endsWith("@lid");
 
-  const addZero = (n) => {
-    const clean = DIGITS(n);
-    if (!clean) return "";
-    return clean.endsWith("0") ? clean : clean + "0";
-  };
+  // Antes devolvía el número con un "0" de más para comparar: confundía a dos personas
+  // distintas (507…456 y 507…4560). La identidad ahora la resuelve libs/lid.js.
+  const addZero = () => "";
 
   const cleanUserJid = (jid) => {
     const n = JID_NUM(jid);
@@ -1340,11 +1356,9 @@ try {
   const isUser = (j) => typeof j === "string" && j.endsWith("@s.whatsapp.net");
   const isLid  = (j) => typeof j === "string" && j.endsWith("@lid");
 
-  const addZero = (n) => {
-    const clean = DIGITS(n);
-    if (!clean) return "";
-    return clean.endsWith("0") ? clean : clean + "0";
-  };
+  // Antes devolvía el número con un "0" de más para comparar: confundía a dos personas
+  // distintas (507…456 y 507…4560). La identidad ahora la resuelve libs/lid.js.
+  const addZero = () => "";
 
   const cleanUserJid = (jid) => {
     const n = JID_NUM(jid);
@@ -1748,11 +1762,9 @@ try {
   const isUser = (j) => typeof j === "string" && j.endsWith("@s.whatsapp.net");
   const isLid  = (j) => typeof j === "string" && j.endsWith("@lid");
 
-  const addZero = (n) => {
-    const clean = DIGITS(n);
-    if (!clean) return "";
-    return clean.endsWith("0") ? clean : clean + "0";
-  };
+  // Antes devolvía el número con un "0" de más para comparar: confundía a dos personas
+  // distintas (507…456 y 507…4560). La identidad ahora la resuelve libs/lid.js.
+  const addZero = () => "";
 
   const cleanUserJid = (jid) => {
     const n = JID_NUM(jid);
@@ -2142,11 +2154,9 @@ try {
   const isUser = (j) => typeof j === "string" && j.endsWith("@s.whatsapp.net");
   const isLid  = (j) => typeof j === "string" && j.endsWith("@lid");
 
-  const addZero = (n) => {
-    const clean = DIGITS(n);
-    if (!clean) return "";
-    return clean.endsWith("0") ? clean : clean + "0";
-  };
+  // Antes devolvía el número con un "0" de más para comparar: confundía a dos personas
+  // distintas (507…456 y 507…4560). La identidad ahora la resuelve libs/lid.js.
+  const addZero = () => "";
 
   const cleanUserJid = (jid) => {
     const n = DIGITS(String(jid || "").split("@")[0].split(":")[0]);
@@ -2449,11 +2459,9 @@ try {
   const isUser = (j) => typeof j === "string" && j.endsWith("@s.whatsapp.net");
   const isLid  = (j) => typeof j === "string" && j.endsWith("@lid");
 
-  const addZero = (n) => {
-    const clean = DIGITS(n);
-    if (!clean) return "";
-    return clean.endsWith("0") ? clean : clean + "0";
-  };
+  // Antes devolvía el número con un "0" de más para comparar: confundía a dos personas
+  // distintas (507…456 y 507…4560). La identidad ahora la resuelve libs/lid.js.
+  const addZero = () => "";
 
   const cleanUserJid = (jid) => {
     const n = DIGITS(String(jid || "").split("@")[0].split(":")[0]);
@@ -2728,10 +2736,12 @@ try {
   const senderNum = DIGITS(String(senderId).split(":")[0]);
 
   const isBot = fromMe || (!!botNumber && senderNum === botNumber);
-  const isOwner = isOwnerNumber(senderNum);
+  // Owner y lista privada: por número real o por LID (libs/lid.js)
+  const identidades = [senderId, m?.realJid, m?.realLid].filter(Boolean);
+  const isOwner = isOwnerNumber(senderNum) || identidades.some((j) => global.isOwner(j));
 
   const whitelistNums = readPrivateWhitelist();
-  const isInPrivateWhitelist = whitelistNums.includes(senderNum);
+  const isInPrivateWhitelist = identidades.some((j) => [...numbersOf(j)].some((n) => whitelistNums.includes(n)));
 
   let modoPrivado = 0;
 
@@ -2821,9 +2831,8 @@ try {
 
   const chatId = m.key.remoteJid;
   const senderId = m.key.participant || m.key.remoteJid;
-  const senderNum = senderId.replace(/[^0-9]/g, "");
   const isGroup = chatId.endsWith("@g.us");
-  const isOwner = global.owner.some(([id]) => id === senderNum);
+  const isOwner = global.isOwner(senderId) || !!m.key.fromMe;
 
   if (isGroup) {
     const apagado = await getConfig(chatId, "apagado");
@@ -2908,75 +2917,13 @@ if (isGroup) {
     const estadoModoAdmins = await getConfig(chatId, "modoadmins");
     if (parseInt(estadoModoAdmins) === 1) {
 
-      // Número real del sender (prioriza realNumber del normalizador del index)
-      const senderNum = String(
-        m.realNumber ||
-        (m.realJid ? m.realJid.split(":")[0].replace(/[^0-9]/g, "") : "") ||
-        sender.replace(/[^0-9]/g, "")
-      );
+      const isOwner = global.isOwner(m.realJid || sender) || (!!m.realLid && global.isOwner(m.realLid));
 
-      const isOwner = Array.isArray(global.owner) &&
-        global.owner.some(function(entry) {
-          var n = Array.isArray(entry) ? entry[0] : entry;
-          return String(n).replace(/[^0-9]/g, "") === senderNum;
-        });
-
+      // Admin por número real o por LID (libs/lid.js), también si oculta su número.
       let isAdmin = false;
       try {
         const meta = await sock.groupMetadata(chatId);
-        const rawParts = Array.isArray(meta && meta.participants) ? meta.participants : [];
-
-        const adminNums = new Set();
-
-        for (var i = 0; i < rawParts.length; i++) {
-          var p = rawParts[i];
-          var flagAdmin = p.admin === "admin" || p.admin === "superadmin";
-          if (!flagAdmin) continue;
-
-          var pid  = String(p.id  || "");
-          var pjid = String(p.jid || "");
-
-          // 1) Si es @s.whatsapp.net — extraer dígitos directamente
-          if (pid.endsWith("@s.whatsapp.net")) {
-            adminNums.add(pid.split(":")[0].replace(/[^0-9]/g, ""));
-          }
-          if (pjid.endsWith("@s.whatsapp.net")) {
-            adminNums.add(pjid.split(":")[0].replace(/[^0-9]/g, ""));
-          }
-
-          // 2) Si es @lid — resolver con lidMap global
-          if (pid.endsWith("@lid") && global.lidMap instanceof Map) {
-            var resolved = global.lidMap.get(pid);
-            if (resolved && resolved.endsWith("@s.whatsapp.net")) {
-              adminNums.add(resolved.split(":")[0].replace(/[^0-9]/g, ""));
-            }
-          }
-          if (pjid.endsWith("@lid") && global.lidMap instanceof Map) {
-            var resolved2 = global.lidMap.get(pjid);
-            if (resolved2 && resolved2.endsWith("@s.whatsapp.net")) {
-              adminNums.add(resolved2.split(":")[0].replace(/[^0-9]/g, ""));
-            }
-          }
-
-          // 3) lidParser como fallback adicional
-          if (typeof sock.lidParser === "function") {
-            var normed = sock.lidParser([p]);
-            if (normed && normed[0]) {
-              var nid = String(normed[0].id || "");
-              if (nid.endsWith("@s.whatsapp.net")) {
-                adminNums.add(nid.split(":")[0].replace(/[^0-9]/g, ""));
-              }
-            }
-          }
-        }
-
-        isAdmin = adminNums.has(senderNum);
-
-        // Debug (quitar cuando funcione)
-        console.log("[modoAdmins] senderNum:", senderNum);
-        console.log("[modoAdmins] adminNums:", Array.from(adminNums));
-        console.log("[modoAdmins] isAdmin:", isAdmin, "| isOwner:", isOwner);
-
+        isAdmin = esAdminEn(meta, m.realJid || sender) || (!!m.realLid && esAdminEn(meta, m.realLid));
       } catch (e) {
         console.error("[modoAdmins] error leyendo metadata:", e);
       }
@@ -3017,15 +2964,11 @@ if (isGroup) {
       console.error(chalk.red(`❌ Error ejecutando ${command}:`), e);
     }
   }
-});
+}
 
-sock.ev.on("connection.update", async ({ connection }) => {
+sock.ev.on("connection.update", async ({ connection, lastDisconnect }) => {
   if (connection === "open") {
     console.log(chalk.green("✅ Conectado correctamente a WhatsApp."));
-
-    // 🤖 Red de seguridad: si por lo que sea aún no arrancaron los subbots
-    // (vinculación recién terminada, reinicio raro), arrancan aquí.
-    arrancarSubbots();
 
     // ✔️ Si fue reiniciado con .carga, avisar
     const restarterFile = "./lastRestarter.json";
@@ -3045,20 +2988,28 @@ sock.ev.on("connection.update", async ({ connection }) => {
     }
 
   } else if (connection === "close") {
-    console.log(chalk.red("❌ Conexión cerrada. Reintentando en 5 segundos..."));
-    setTimeout(startBot, 5000);
+    const code = Number(lastDisconnect?.error?.output?.statusCode || 0);
+    // 401: el teléfono cerró la sesión (o se desvinculó). Reconectar en bucle no sirve:
+    // hay que borrar ./sessions y vincular de nuevo.
+    if (code === 401) {
+      recuadro("red", [
+        chalk.red.bold("🔒  LA SESIÓN SE CERRÓ EN EL TELÉFONO"),
+        "",
+        chalk.white("WhatsApp desvinculó este bot (Dispositivos vinculados)."),
+        chalk.white("Borra la carpeta ") + chalk.yellow("sessions") + chalk.white(" y arranca otra vez para vincularlo."),
+      ]);
+      process.exit(1);
+    }
+    // 515 = WhatsApp pide reiniciar la conexión (normal al terminar de vincular): enseguida.
+    const espera = code === 515 ? 500 : 5000;
+    console.log(chalk.red(`❌ Conexión cerrada (${code || "sin código"}). Reintentando en ${espera / 1000} s...`));
+    setTimeout(startBot, espera);
   }
 });
 
       sock.ev.on("creds.update", saveCreds);
 
-      process.on("uncaughtException", (err) => {
-        console.error(chalk.red("⚠️ Error no capturado:"), err);
-      });
-
-      process.on("unhandledRejection", (reason, promise) => {
-        console.error(chalk.red("🚨 Promesa sin manejar:"), promise, "Razón:", reason);
-      });
+      // (los avisos de errores no capturados se registran una sola vez, al final del archivo)
 
     } catch (e) {
       console.error(chalk.red("❌ Error en conexión:"), e);
@@ -3068,3 +3019,11 @@ sock.ev.on("connection.update", async ({ connection }) => {
 
   startBot();
 })();
+
+// Una sola vez por proceso (antes se volvían a registrar en cada reconexión).
+process.on("uncaughtException", (err) => {
+  console.error(chalk.red("⚠️ Error no capturado:"), err);
+});
+process.on("unhandledRejection", (reason) => {
+  console.error(chalk.red("🚨 Promesa sin manejar:"), reason);
+});

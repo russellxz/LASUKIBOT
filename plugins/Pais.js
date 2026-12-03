@@ -6,7 +6,8 @@ const handler = async (msg, { conn, args }) => {
   const metadata = await conn.groupMetadata(chatId);
   const senderId = msg.key.participant || msg.key.remoteJid;
   const senderNum = senderId.replace(/[^0-9]/g, '');
-  const isOwner = global.owner.some(([id]) => id === senderNum);
+  const isOwner = global.owner.some(([id]) => id === senderNum) ||
+    global.isOwner(msg.realJid || msg.key.participant || msg.key.remoteJid) || (!!msg.realLid && global.isOwner(msg.realLid));
   const isAdmin = await isAdminByNumber(conn, chatId, numeroDelRemitente(msg));
 
   if (!isAdmin && !isOwner) {
