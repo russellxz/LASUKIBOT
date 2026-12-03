@@ -401,7 +401,12 @@ async function sendAudioSticker(conn, chatId, stickerBuffer, isAnimated, audioMe
     ? generateMessageIDV2(conn.user?.id)
     : typeof generateMessageID === "function" ? generateMessageID() : undefined;
 
-  await conn.relayMessage(chatId, payload, messageId ? { messageId } : {});
+  // type "text" como siempre (2026-12-03): con ultra-baileys 7.0.1 el sticker con sonido salía como
+  // "media", WhatsApp lo aceptaba (✅) pero no se mostraba en el chat.
+  await conn.relayMessage(chatId, payload, {
+    ...(messageId ? { messageId } : {}),
+    additionalAttributes: { type: "text" },
+  });
 }
 
 // === Sesiones ===
