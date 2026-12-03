@@ -19,3 +19,4 @@ activos.json
 # Libreta número ↔ LID que el bot va aprendiendo (libs/lid.js)
 lidmap.json
 lidmap.json.tmp
+wa-version.json

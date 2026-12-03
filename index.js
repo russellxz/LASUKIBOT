@@ -333,11 +333,13 @@ let phoneNumber = "";
         };
       }
 
+      // 📌 Versión de WA Web (2026-12-03): la elige Suki (versionWhatsApp, al final).
+      const waVersion = await versionWhatsApp();
+      console.log(chalk.gray(`🌐 WhatsApp Web ${waVersion.join(".")}`));
+
       const sock = makeWASocket({
-        // 📌 Versión de WA Web: la busca SOLA en cada conexión (la que WhatsApp sirve ese
-        // día). Fijarla a mano fue lo que dejó al bot con una versión vieja: WhatsApp las
-        // rechaza o deja de entregar mensajes. Si no logra consultarla usa la de la librería.
-        syncWaWebVersion: true,
+        version: waVersion,
+        syncWaWebVersion: false,
         logger: pino({ level: "silent" }),
         auth: {
           creds: state.creds,
@@ -3019,6 +3021,43 @@ sock.ev.on("connection.update", async ({ connection, lastDisconnect }) => {
 
   startBot();
 })();
+
+// 🌐 La versión de WhatsApp Web con la que se conecta el bot (2026-12-03).
+// En un hosting muchos bots salen por la misma IP y WhatsApp contesta 429 a la consulta de
+// la versión (sw.js); el "plan B" de Baileys (check-update) devuelve entonces 2.2413.51 (de
+// 2024) y WhatsApp rechaza la conexión con 405. Por eso:
+//   1) se lee sw.js (si contesta), y solo se usa si es MÁS NUEVA que la conocida;
+//   2) si no, la última que funcionó (guardada en wa-version.json) o la conocida de abajo.
+// Nunca se usa una más vieja. Para actualizar a mano: cambiar WA_VERSION_CONOCIDA.
+async function versionWhatsApp() {
+  const WA_VERSION_CONOCIDA = [2, 3000, 1057137051];
+  const mayor = (a, b) => (a[0] - b[0] || a[1] - b[1] || a[2] - b[2]) > 0;
+  let mejor = WA_VERSION_CONOCIDA;
+  try {
+    const guardada = JSON.parse(fs.readFileSync("./wa-version.json", "utf-8"));
+    if (Array.isArray(guardada) && guardada.length === 3 && guardada.every(Number.isInteger) && mayor(guardada, mejor)) mejor = guardada;
+  } catch {}
+  try {
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), 8000);
+    const r = await fetch("https://web.whatsapp.com/sw.js", {
+      signal: ctrl.signal,
+      headers: {
+        "sec-fetch-site": "none",
+        "user-agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+      },
+    });
+    clearTimeout(t);
+    if (r.ok) {
+      const rev = Number((/\\?"client_revision\\?":\s*(\d+)/.exec(await r.text()) || [])[1]);
+      if (Number.isInteger(rev) && rev > 0 && mayor([2, 3000, rev], mejor)) {
+        mejor = [2, 3000, rev];
+        try { fs.writeFileSync("./wa-version.json", JSON.stringify(mejor)); } catch {}
+      }
+    }
+  } catch {}
+  return mejor;
+}
 
 // Una sola vez por proceso (antes se volvían a registrar en cada reconexión).
 process.on("uncaughtException", (err) => {
